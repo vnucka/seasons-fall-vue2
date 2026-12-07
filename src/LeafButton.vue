@@ -2,21 +2,22 @@
 /**
  * Кнопка-клён с цифрой в углу и подписью.
  * Служебная: состояние и действие ей дают LeavesFallToggleButton и LeavesFallTimedButton.
+ * Со слотом - <button> без стилей библиотеки: вид задаёт проект своим классом и [aria-pressed].
  */
 import {getLeafShapePath} from 'seasons-fall';
 
 defineProps({
 	/** Горит ли кнопка: режим листопада идёт. */
 	isActive: {type: Boolean, default: false},
-	/** Ссылка на картинку-иконку: заменяет лист. Приоритет ниже слота. */
+	/** Ссылка на картинку-иконку: заменяет лист. Со слотом не используется. */
 	icon:     {type: String, default: undefined},
-	/** Цифра в углу листа — например, длительность в секундах; без неё угла нет. */
+	/** Цифра в углу листа — например, длительность в секундах; без неё угла нет. Со слотом не рисуется. */
 	badge:    {type: [Number, String], default: undefined},
-	/** Подпись под листом; без неё кнопка — только лист. */
+	/** Подпись под листом; без неё кнопка — только лист. Со слотом не рисуется. */
 	label:    {type: String, default: undefined},
 	/** Подсказка и доступное имя кнопки. */
 	title:    {type: String, required: true},
-	/** Размер листа, px; по умолчанию 40. */
+	/** Размер листа, px; по умолчанию 40. Со слотом не используется. */
 	size:     {type: Number, default: 40},
 });
 
@@ -28,48 +29,47 @@ const leafPath = getLeafShapePath('maple');
 
 <template>
 	<button
-		:class="[$style.button, {[$style.isActive]: isActive}]"
+		:class="($slots.default ? undefined : [$style.button, {[$style.isActive]: isActive}])"
 		type="button"
 		:title="title"
 		:aria-label="title"
 		:aria-pressed="isActive ? 'true' : 'false'"
 		@click="$emit('click')"
 	>
-		<span
-			:class="$style.icon"
-			:style="{width: (size + 'px'), height: (size + 'px')}"
-		>
-			<!-- Своя иконка слотом — приоритетнее всего -->
+		<!-- Слот - кнопка без стилей библиотеки: вид задаёт проект, состояние читает по aria-pressed -->
+		<slot v-if="$slots.default" />
+		<template v-else>
 			<span
-				v-if="$slots.default"
-				:class="$style.custom"
-			><slot /></span>
-			<!-- Своя картинка по ссылке -->
-			<img
-				v-else-if="undefined !== icon"
-				:class="$style.image"
-				:src="icon"
-				alt=""
+				:class="$style.icon"
+				:style="{width: (size + 'px'), height: (size + 'px')}"
 			>
-			<!-- Контурный клён по умолчанию -->
-			<svg
-				v-else
-				:class="$style.leaf"
-				viewBox="-0.55 -0.55 1.1 1.1"
-				aria-hidden="true"
-				focusable="false"
-			>
-				<path :d="leafPath" />
-			</svg>
+				<!-- Своя картинка по ссылке -->
+				<img
+					v-if="undefined !== icon"
+					:class="$style.image"
+					:src="icon"
+					alt=""
+				>
+				<!-- Контурный клён по умолчанию -->
+				<svg
+					v-else
+					:class="$style.leaf"
+					viewBox="-0.55 -0.55 1.1 1.1"
+					aria-hidden="true"
+					focusable="false"
+				>
+					<path :d="leafPath" />
+				</svg>
+				<span
+					v-if="undefined !== badge"
+					:class="$style.badge"
+				>{{ badge }}</span>
+			</span>
 			<span
-				v-if="undefined !== badge"
-				:class="$style.badge"
-			>{{ badge }}</span>
-		</span>
-		<span
-			v-if="label"
-			:class="$style.label"
-		>{{ label }}</span>
+				v-if="label"
+				:class="$style.label"
+			>{{ label }}</span>
+		</template>
 	</button>
 </template>
 
@@ -119,22 +119,6 @@ const leafPath = getLeafShapePath('maple');
 	opacity: 0.7;
 }
 
-/* Слот с любой разметкой: гасим и поджигаем прозрачностью */
-.custom {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 100%;
-	height: 100%;
-	line-height: 0;
-	opacity: 0.45;
-	transition: opacity 0.2s ease-out;
-}
-
-.button:not(.isActive):hover .custom {
-	opacity: 0.7;
-}
-
 /* Погасшая кнопка под курсором — лист чуть заливается */
 .button:not(.isActive):hover .leaf {
 	fill-opacity: 0.25;
@@ -151,10 +135,6 @@ const leafPath = getLeafShapePath('maple');
 .isActive .image {
 	opacity: 1;
 	filter: drop-shadow(0 0 6px rgba(232, 163, 61, 0.6));
-}
-
-.isActive .custom {
-	opacity: 1;
 }
 
 .badge {
@@ -185,8 +165,7 @@ const leafPath = getLeafShapePath('maple');
 
 @media (prefers-reduced-motion: reduce) {
 	.leaf,
-	.image,
-	.custom {
+	.image {
 		transition: none;
 	}
 }

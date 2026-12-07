@@ -1,0 +1,683 @@
+/*! seasons-fall-vue2 v1.2.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall-vue2 */
+
+// src/FluffFall.vue
+import { fluffFallKind as fluffFallKind2 } from "seasons-fall";
+
+// src/fallProps.js
+var fallProps = {
+  /**
+   * Запущен ли постоянный снегопад (листопад, пух) при монтировании — дефолтное состояние.
+   * По умолчанию false. Если true — слой включает осадки при монтировании, а дальше постоянный режим
+   * переключается только хуком (useSnowFall, useLeavesFall, useFluffFall — кнопкой). На режим «на N секунд» не влияет.
+   */
+  enabled: { type: Boolean, default: false },
+  /** Количество частиц (снежинок, листьев, пушинок). Если не задано — рассчитывается по площади экрана. */
+  count: { type: Number, default: void 0 },
+  /** Минимальный размер частицы, px: диаметр снежинки, длина листа, размер пушинки. */
+  minSize: { type: Number, default: void 0 },
+  /** Максимальный размер частицы, px. */
+  maxSize: { type: Number, default: void 0 },
+  /** Минимальная скорость падения, px/с. */
+  minSpeed: { type: Number, default: void 0 },
+  /** Максимальная скорость падения, px/с. */
+  maxSpeed: { type: Number, default: void 0 },
+  /**
+   * Множитель скорости падения: 1 — как задано minSpeed/maxSpeed, 2 — вдвое быстрее, 0.5 — вдвое медленнее.
+   * По умолчанию 1.
+   */
+  speedMultiplier: { type: Number, default: void 0 },
+  /**
+   * Ветер, px/с. Число — постоянная сила: положительная — вправо, отрицательная — влево; дует порывами.
+   * Объект {min, max} — «гуляющий» ветер: случайно то усиливается, то стихает и меняет направление, оставаясь в диапазоне.
+   */
+  wind: { type: [Number, Object], default: void 0 },
+  /** Цвет частиц (любой CSS-цвет) либо палитра — тогда цвет каждой частицы выбирается из неё случайно. */
+  color: { type: [String, Array], default: void 0 },
+  /** z-index слоя осадков. */
+  zIndex: { type: Number, default: void 0 },
+  /**
+   * Плотность пикселей слоя: 1 — в CSS-пикселях (по умолчанию, самый дешёвый режим), 2 — Retina-чёткость.
+   * Работает как предел: плотность не бывает выше экранной. Память под canvas растёт как квадрат плотности.
+   */
+  pixelRatio: { type: Number, default: void 0 },
+  /**
+   * Предел кадров в секунду: 60 по умолчанию, до 120 — плавнее на экранах 120 Гц; чем ниже, тем меньше нагрузка
+   * на процессор. Траектории частиц не меняются.
+   */
+  fps: { type: Number, default: void 0 },
+  /**
+   * Оседают ли частицы внизу экрана: снег — «барханами», листья и пух — ковром. Покров растёт от долетевших частиц
+   * и тает со временем, не вырастая выше ~48 px (для листьев и пуха ~24 px), поэтому не закрывает контент. По умолчанию false.
+   * Объект — с настройками (максимальная толщина, скорость таяния).
+   */
+  settle: { type: [Boolean, Object], default: false }
+};
+var leavesFallProps = {
+  ...fallProps,
+  /**
+   * Силуэты листьев: 'oval' — округлый лист, 'maple' — клён, 'oak' — дуб с округлыми лопастями,
+   * 'birch' — вытянутый лист с зубчатым краем. Каждый лист выбирает силуэт из списка случайно, поэтому
+   * повторённый силуэт выпадает чаще. По умолчанию все четыре поровну.
+   */
+  shapes: { type: Array, default: void 0 }
+};
+
+// src/useFall.js
+import { computed, effectScope, getCurrentInstance, onMounted, onUnmounted, ref, watch } from "vue";
+import { createFall, createTimedFall, fluffFallKind, leavesFallKind, skipUndefinedParams, snowFallKind } from "seasons-fall";
+var DEFAULT_TIMED_DURATION_SECONDS = 10;
+var createSharedFall = (kind) => {
+  const scope = effectScope(true);
+  const isActive = ref(false);
+  const isFinishing = ref(false);
+  const isEnabled = ref(false);
+  const isTimedRunning = ref(false);
+  const timedDurationSeconds = ref(DEFAULT_TIMED_DURATION_SECONDS);
+  let params = {};
+  let fall = null;
+  const launch = () => {
+    if (null === fall) {
+      fall = createFall(kind, params, {
+        onFinish: () => {
+          isActive.value = false;
+          isFinishing.value = false;
+        }
+      });
+    }
+    fall.start();
+    isActive.value = fall.isActive();
+    isFinishing.value = false;
+  };
+  const finish = () => {
+    if (null === fall) {
+      return;
+    }
+    fall.finish();
+    isFinishing.value = fall.isActive();
+  };
+  const timer = createTimedFall({ start: launch, finish }, {
+    onFinish: () => {
+      isTimedRunning.value = false;
+    }
+  });
+  const syncFall = () => {
+    if (isTimedRunning.value) {
+      timer.start(timedDurationSeconds.value);
+      return;
+    }
+    timer.cancel();
+    if (isEnabled.value) {
+      launch();
+      return;
+    }
+    if (isFinishing.value) {
+      return;
+    }
+    finish();
+  };
+  scope.run(() => {
+    watch([isEnabled, isTimedRunning], syncFall);
+  });
+  const enable = () => {
+    isTimedRunning.value = false;
+    isEnabled.value = true;
+  };
+  const disable = () => {
+    isEnabled.value = false;
+  };
+  const toggle = () => {
+    false === isEnabled.value ? enable() : disable();
+  };
+  const startTimed = (durationSeconds) => {
+    if (void 0 !== durationSeconds) {
+      timedDurationSeconds.value = durationSeconds;
+    }
+    if (isTimedRunning.value) {
+      timer.start(timedDurationSeconds.value);
+      return;
+    }
+    isEnabled.value = false;
+    isTimedRunning.value = true;
+  };
+  const stopTimed = () => {
+    isTimedRunning.value = false;
+  };
+  const toggleTimed = (durationSeconds) => {
+    isTimedRunning.value ? stopTimed() : startTimed(durationSeconds);
+  };
+  const pause = () => {
+    fall == null ? void 0 : fall.pause();
+  };
+  const resume = () => {
+    fall == null ? void 0 : fall.resume();
+  };
+  const update = (newParams) => {
+    params = { ...params, ...skipUndefinedParams(newParams) };
+    fall == null ? void 0 : fall.update(newParams);
+  };
+  const stop = () => {
+    timer.cancel();
+    fall == null ? void 0 : fall.stop();
+    fall = null;
+    isActive.value = false;
+    isFinishing.value = false;
+    isEnabled.value = false;
+    isTimedRunning.value = false;
+  };
+  return {
+    isActive,
+    isFinishing,
+    isEnabled,
+    isTimedRunning,
+    timedDurationSeconds,
+    enable,
+    disable,
+    toggle,
+    startTimed,
+    stopTimed,
+    toggleTimed,
+    pause,
+    resume,
+    update,
+    stop
+  };
+};
+var shared = /* @__PURE__ */ new Map();
+var getSharedFall = (kind) => {
+  const existing = shared.get(kind.id);
+  if (void 0 !== existing) {
+    return existing;
+  }
+  const created = createSharedFall(kind);
+  shared.set(kind.id, created);
+  return created;
+};
+var pickFallParams = (props) => {
+  const entries = Object.entries(props).filter(([key]) => "enabled" !== key);
+  return Object.fromEntries(entries);
+};
+var useFall = (kind, params = {}) => {
+  const { autoStart = false, ...fallParams } = params;
+  const fall = getSharedFall(kind);
+  if (0 < Object.keys(fallParams).length) {
+    fall.update(skipUndefinedParams(fallParams));
+  }
+  if (null !== getCurrentInstance()) {
+    if (autoStart) {
+      onMounted(() => {
+        fall.enable();
+      });
+    }
+    onUnmounted(() => {
+      if (autoStart) {
+        fall.stop();
+      }
+    });
+  } else if (autoStart) {
+    fall.enable();
+  }
+  return fall;
+};
+var useSnowFall = (params = {}) => {
+  return useFall(snowFallKind, params);
+};
+var useLeavesFall = (params = {}) => {
+  return useFall(leavesFallKind, params);
+};
+var useFluffFall = (params = {}) => {
+  return useFall(fluffFallKind, params);
+};
+var useFallComponent = (kind, props) => {
+  const fall = useFall(kind);
+  const fallParams = computed(() => pickFallParams(props));
+  onMounted(() => {
+    if (props.enabled) {
+      fall.enable();
+    }
+  });
+  onUnmounted(() => {
+    fall.stop();
+  });
+  watch(fallParams, (params) => {
+    fall.update(params);
+  }, { immediate: true });
+};
+
+// src/FluffFall.vue
+var __default__ = {
+  render: () => null
+};
+var __script = /* @__PURE__ */ Object.assign(__default__, {
+  __name: "FluffFall",
+  props: fallProps,
+  setup(__props) {
+    const props = __props;
+    useFallComponent(fluffFallKind2, props);
+    return { __sfc: true, props, fluffFallKind: fluffFallKind2, fallProps, useFallComponent };
+  }
+});
+var FluffFall_default = __script;
+
+// src/FluffFallTimedButton.vue
+import { computed as computed2 } from "vue";
+
+// src/style.js
+var injected = /* @__PURE__ */ new Set();
+var injectStyle = (id, css) => {
+  if ("undefined" === typeof document || injected.has(id)) {
+    return;
+  }
+  injected.add(id);
+  const node = document.createElement("style");
+  node.setAttribute("data-seasons-fall-style", id);
+  node.textContent = css;
+  document.head.appendChild(node);
+};
+var provideStyle = (names) => {
+  const hook = function() {
+    this.$style = names;
+  };
+  return hook;
+};
+
+// src/FluffButton.vue
+import { getFluffShape } from "seasons-fall";
+injectStyle("sf-fluff-button", "\n.sf-fluff-button__button {\n	display: inline-flex;\n	flex-direction: column;\n	gap: 2px;\n	align-items: center;\n	padding: 6px;\n	border: 0;\n	background: none;\n	color: inherit;\n	font: inherit;\n	cursor: pointer;\n}\n\n.sf-fluff-button__icon {\n	position: relative;\n	display: block;\n	line-height: 0;\n}\n\n.sf-fluff-button__fluff {\n	display: block;\n	width: 100%;\n	height: 100%;\n	transition: filter 0.2s ease-out;\n}\n\n/* Погасшая кнопка — полупрозрачная пушинка цветом текста приложения */\n.sf-fluff-button__hairs,\n.sf-fluff-button__core,\n.sf-fluff-button__seed {\n	fill: currentColor;\n	transition: fill 0.2s ease-out, fill-opacity 0.2s ease-out;\n}\n\n.sf-fluff-button__hairs {\n	fill-opacity: 0.4;\n}\n\n.sf-fluff-button__core {\n	fill-opacity: 0.25;\n}\n\n.sf-fluff-button__seed {\n	fill-opacity: 0.9;\n}\n\n/* Своя картинка: та же логика яркости, что у пушинки */\n.sf-fluff-button__image {\n	display: block;\n	width: 100%;\n	height: 100%;\n	object-fit: contain;\n	opacity: 0.45;\n	transition: opacity 0.2s ease-out;\n}\n\n.sf-fluff-button__button:not(.sf-fluff-button__isActive):hover .sf-fluff-button__image {\n	opacity: 0.7;\n}\n\n/* Погасшая кнопка под курсором — пушинка уплотняется */\n.sf-fluff-button__button:not(.sf-fluff-button__isActive):hover .sf-fluff-button__hairs {\n	fill-opacity: 0.65;\n}\n\n.sf-fluff-button__button:not(.sf-fluff-button__isActive):hover .sf-fluff-button__core {\n	fill-opacity: 0.4;\n}\n\n/* Горящая кнопка — белая пушинка с подсветкой */\n.sf-fluff-button__isActive .sf-fluff-button__fluff {\n	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)) drop-shadow(0 0 6px rgba(255, 255, 255, 0.6));\n}\n\n.sf-fluff-button__isActive .sf-fluff-button__image {\n	opacity: 1;\n	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)) drop-shadow(0 0 6px rgba(255, 255, 255, 0.6));\n}\n\n.sf-fluff-button__isActive .sf-fluff-button__hairs,\n.sf-fluff-button__isActive .sf-fluff-button__core {\n	fill: var(--seasons-fall-fluff-color, #ffffff);\n}\n\n.sf-fluff-button__isActive .sf-fluff-button__hairs {\n	fill-opacity: 0.75;\n}\n\n.sf-fluff-button__isActive .sf-fluff-button__core {\n	fill-opacity: 1;\n}\n\n.sf-fluff-button__isActive .sf-fluff-button__seed {\n	fill: var(--seasons-fall-fluff-seed-color, #6e553c);\n	fill-opacity: 1;\n}\n\n.sf-fluff-button__badge {\n	position: absolute;\n	top: -4px;\n	right: -8px;\n	min-width: 16px;\n	padding: 0 4px;\n	border-radius: 8px;\n	background: var(--seasons-fall-fluff-badge-background, #c9552b);\n	color: #ffffff;\n	font-size: 10px;\n	font-weight: 700;\n	line-height: 1.6;\n	text-align: center;\n}\n\n.sf-fluff-button__label {\n	font-size: 12px;\n	line-height: 1.4;\n}\n\n.sf-fluff-button__button:focus-visible {\n	border-radius: 8px;\n	outline: 2px solid var(--seasons-fall-fluff-color, #ffffff);\n	outline-offset: 2px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n	.sf-fluff-button__fluff,\n	.sf-fluff-button__image,\n	.sf-fluff-button__hairs,\n	.sf-fluff-button__core,\n	.sf-fluff-button__seed {\n		transition: none;\n	}\n}\n");
+var __script2 = {
+  __name: "FluffButton",
+  props: {
+    /** Горит ли кнопка: режим пуха идёт. */
+    isActive: { type: Boolean, default: false },
+    /** Ссылка на картинку-иконку: заменяет пушинку. Со слотом не используется. */
+    icon: { type: String, default: void 0 },
+    /** Цифра в углу пушинки — например, длительность в секундах; без неё угла нет. Со слотом не рисуется. */
+    badge: { type: [Number, String], default: void 0 },
+    /** Подпись под пушинкой; без неё кнопка — только пушинка. Со слотом не рисуется. */
+    label: { type: String, default: void 0 },
+    /** Подсказка и доступное имя кнопки. */
+    title: { type: String, required: true },
+    /** Размер пушинки, px; по умолчанию 40. Со слотом не используется. */
+    size: { type: Number, default: 40 }
+  },
+  emits: ["click"],
+  setup(__props) {
+    const fluff = getFluffShape("tuft", 1);
+    return { __sfc: true, fluff };
+  }
+};
+var render = function render2() {
+  var _vm = this, _c = _vm._self._c, _setup = _vm._self._setupProxy;
+  return _c("button", { class: _vm.$slots.default ? void 0 : [_vm.$style.button, { [_vm.$style.isActive]: _vm.isActive }], attrs: { "type": "button", "title": _vm.title, "aria-label": _vm.title, "aria-pressed": _vm.isActive ? "true" : "false" }, on: { "click": function($event) {
+    return _vm.$emit("click");
+  } } }, [_vm.$slots.default ? _vm._t("default") : [_c("span", { class: _vm.$style.icon, style: { width: _vm.size + "px", height: _vm.size + "px" } }, [void 0 !== _vm.icon ? _c("img", { class: _vm.$style.image, attrs: { "src": _vm.icon, "alt": "" } }) : _c("svg", { class: _vm.$style.fluff, attrs: { "viewBox": "-0.55 -0.55 1.1 1.1", "aria-hidden": "true", "focusable": "false" } }, [_c("g", { attrs: { "transform": "translate(0 -0.1)" } }, [_c("circle", { class: _vm.$style.core, attrs: { "cx": _setup.fluff.core.x, "cy": _setup.fluff.core.y, "r": _setup.fluff.core.radius } }), _vm._v(" "), _c("circle", { class: _vm.$style.core, attrs: { "cx": _setup.fluff.core.x, "cy": _setup.fluff.core.y, "r": _setup.fluff.core.radius * 0.6 } }), _vm._v(" "), _c("path", { class: _vm.$style.hairs, attrs: { "d": _setup.fluff.path } }), _vm._v(" "), _setup.fluff.seed ? _c("ellipse", { class: _vm.$style.seed, attrs: { "cx": _setup.fluff.seed.x, "cy": _setup.fluff.seed.y, "rx": _setup.fluff.seed.radiusX, "ry": _setup.fluff.seed.radiusY } }) : _vm._e()])]), _vm._v(" "), void 0 !== _vm.badge ? _c("span", { class: _vm.$style.badge }, [_vm._v(_vm._s(_vm.badge))]) : _vm._e()]), _vm._v(" "), _vm.label ? _c("span", { class: _vm.$style.label }, [_vm._v(_vm._s(_vm.label))]) : _vm._e()]], 2);
+};
+var staticRenderFns = [];
+__script2.render = render;
+__script2.staticRenderFns = staticRenderFns;
+var __style = { "button": "sf-fluff-button__button", "icon": "sf-fluff-button__icon", "fluff": "sf-fluff-button__fluff", "hairs": "sf-fluff-button__hairs", "core": "sf-fluff-button__core", "seed": "sf-fluff-button__seed", "image": "sf-fluff-button__image", "isActive": "sf-fluff-button__isActive", "badge": "sf-fluff-button__badge", "label": "sf-fluff-button__label" };
+var _a;
+__script2.beforeCreate = [provideStyle(__style)].concat((_a = __script2.beforeCreate) != null ? _a : []);
+var FluffButton_default = __script2;
+
+// src/FluffFallTimedButton.vue
+var __script3 = {
+  __name: "FluffFallTimedButton",
+  props: {
+    /** Длительность пуха, с. По умолчанию — длительность хука (10). */
+    durationSeconds: { type: Number, default: void 0 },
+    /** Ссылка на картинку-иконку: заменяет пушинку. Со слотом не используется. */
+    icon: { type: String, default: void 0 },
+    /** Подпись под пушинкой; без неё кнопка — только пушинка с цифрой длительности в углу. Со слотом не рисуется. */
+    label: { type: String, default: void 0 },
+    /** Подсказка и доступное имя кнопки. По умолчанию — «Пух на N секунд». */
+    title: { type: String, default: void 0 },
+    /** Размер пушинки, px. Со слотом не используется. */
+    size: { type: Number, default: void 0 }
+  },
+  setup(__props) {
+    const props = __props;
+    const { isTimedRunning, timedDurationSeconds, toggleTimed } = useFluffFall();
+    const seconds = computed2(() => {
+      var _a4;
+      return (_a4 = props.durationSeconds) != null ? _a4 : timedDurationSeconds.value;
+    });
+    const declineSeconds = (count) => {
+      const mod10 = count % 10;
+      const mod100 = count % 100;
+      if (11 <= mod100 && 14 >= mod100) {
+        return "секунд";
+      }
+      if (1 === mod10) {
+        return "секунду";
+      }
+      return 2 <= mod10 && 4 >= mod10 ? "секунды" : "секунд";
+    };
+    const buttonTitle = computed2(() => {
+      var _a4;
+      return (_a4 = props.title) != null ? _a4 : `Пух на ${seconds.value} ${declineSeconds(seconds.value)}`;
+    });
+    return { __sfc: true, props, isTimedRunning, timedDurationSeconds, toggleTimed, seconds, declineSeconds, buttonTitle, FluffButton: FluffButton_default };
+  }
+};
+var render3 = function render4() {
+  var _vm = this, _c = _vm._self._c, _setup = _vm._self._setupProxy;
+  return _c(_setup.FluffButton, { attrs: { "is-active": _setup.isTimedRunning, "icon": _vm.icon, "badge": _setup.seconds, "label": _vm.label, "title": _setup.buttonTitle, "size": _vm.size }, on: { "click": function($event) {
+    return _setup.toggleTimed(_setup.seconds);
+  } } }, [_vm._t("default")], 2);
+};
+var staticRenderFns2 = [];
+__script3.render = render3;
+__script3.staticRenderFns = staticRenderFns2;
+var FluffFallTimedButton_default = __script3;
+
+// src/FluffFallToggleButton.vue
+var __script4 = {
+  __name: "FluffFallToggleButton",
+  props: {
+    /** Ссылка на картинку-иконку: заменяет пушинку. Со слотом не используется. */
+    icon: { type: String, default: void 0 },
+    /** Подпись под пушинкой; без неё кнопка — только пушинка. Со слотом не рисуется. */
+    label: { type: String, default: void 0 },
+    /** Подсказка и доступное имя кнопки. */
+    title: { type: String, default: "Пух" },
+    /** Размер пушинки, px. Со слотом не используется. */
+    size: { type: Number, default: void 0 }
+  },
+  setup(__props) {
+    const { isEnabled, toggle } = useFluffFall();
+    return { __sfc: true, isEnabled, toggle, FluffButton: FluffButton_default };
+  }
+};
+var render5 = function render6() {
+  var _vm = this, _c = _vm._self._c, _setup = _vm._self._setupProxy;
+  return _c(_setup.FluffButton, { attrs: { "is-active": _setup.isEnabled, "icon": _vm.icon, "label": _vm.label, "title": _vm.title, "size": _vm.size }, on: { "click": _setup.toggle } }, [_vm._t("default")], 2);
+};
+var staticRenderFns3 = [];
+__script4.render = render5;
+__script4.staticRenderFns = staticRenderFns3;
+var FluffFallToggleButton_default = __script4;
+
+// src/LeavesFall.vue
+import { leavesFallKind as leavesFallKind2 } from "seasons-fall";
+var __default__2 = {
+  render: () => null
+};
+var __script5 = /* @__PURE__ */ Object.assign(__default__2, {
+  __name: "LeavesFall",
+  props: leavesFallProps,
+  setup(__props) {
+    const props = __props;
+    useFallComponent(leavesFallKind2, props);
+    return { __sfc: true, props, leavesFallKind: leavesFallKind2, leavesFallProps, useFallComponent };
+  }
+});
+var LeavesFall_default = __script5;
+
+// src/LeavesFallTimedButton.vue
+import { computed as computed3 } from "vue";
+
+// src/LeafButton.vue
+import { getLeafShapePath } from "seasons-fall";
+injectStyle("sf-leaf-button", "\n.sf-leaf-button__button {\n	display: inline-flex;\n	flex-direction: column;\n	gap: 2px;\n	align-items: center;\n	padding: 6px;\n	border: 0;\n	background: none;\n	color: inherit;\n	font: inherit;\n	cursor: pointer;\n}\n\n.sf-leaf-button__icon {\n	position: relative;\n	display: block;\n	line-height: 0;\n}\n\n.sf-leaf-button__leaf {\n	display: block;\n	width: 100%;\n	height: 100%;\n	fill: currentColor;\n	fill-opacity: 0;\n	stroke: currentColor;\n	stroke-width: 0.04;\n	stroke-linejoin: round;\n	transition: fill-opacity 0.2s ease-out;\n}\n\n/* Своя картинка: та же логика яркости, что у листа */\n.sf-leaf-button__image {\n	display: block;\n	width: 100%;\n	height: 100%;\n	object-fit: contain;\n	opacity: 0.45;\n	transition: opacity 0.2s ease-out;\n}\n\n.sf-leaf-button__button:not(.sf-leaf-button__isActive):hover .sf-leaf-button__image {\n	opacity: 0.7;\n}\n\n/* Погасшая кнопка под курсором — лист чуть заливается */\n.sf-leaf-button__button:not(.sf-leaf-button__isActive):hover .sf-leaf-button__leaf {\n	fill-opacity: 0.25;\n}\n\n/* Горящая кнопка — залитый осенний лист с подсветкой */\n.sf-leaf-button__isActive .sf-leaf-button__leaf {\n	fill: var(--seasons-fall-leaf-color, #e8a33d);\n	fill-opacity: 1;\n	stroke: none;\n	filter: drop-shadow(0 0 6px rgba(232, 163, 61, 0.6));\n}\n\n.sf-leaf-button__isActive .sf-leaf-button__image {\n	opacity: 1;\n	filter: drop-shadow(0 0 6px rgba(232, 163, 61, 0.6));\n}\n\n.sf-leaf-button__badge {\n	position: absolute;\n	top: -4px;\n	right: -8px;\n	min-width: 16px;\n	padding: 0 4px;\n	border-radius: 8px;\n	background: var(--seasons-fall-leaf-badge-background, #c9552b);\n	color: #ffffff;\n	font-size: 10px;\n	font-weight: 700;\n	line-height: 1.6;\n	text-align: center;\n}\n\n.sf-leaf-button__label {\n	font-size: 12px;\n	line-height: 1.4;\n}\n\n.sf-leaf-button__button:focus-visible {\n	border-radius: 8px;\n	outline: 2px solid var(--seasons-fall-leaf-color, #e8a33d);\n	outline-offset: 2px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n	.sf-leaf-button__leaf,\n	.sf-leaf-button__image {\n		transition: none;\n	}\n}\n");
+var __script6 = {
+  __name: "LeafButton",
+  props: {
+    /** Горит ли кнопка: режим листопада идёт. */
+    isActive: { type: Boolean, default: false },
+    /** Ссылка на картинку-иконку: заменяет лист. Со слотом не используется. */
+    icon: { type: String, default: void 0 },
+    /** Цифра в углу листа — например, длительность в секундах; без неё угла нет. Со слотом не рисуется. */
+    badge: { type: [Number, String], default: void 0 },
+    /** Подпись под листом; без неё кнопка — только лист. Со слотом не рисуется. */
+    label: { type: String, default: void 0 },
+    /** Подсказка и доступное имя кнопки. */
+    title: { type: String, required: true },
+    /** Размер листа, px; по умолчанию 40. Со слотом не используется. */
+    size: { type: Number, default: 40 }
+  },
+  emits: ["click"],
+  setup(__props) {
+    const leafPath = getLeafShapePath("maple");
+    return { __sfc: true, leafPath };
+  }
+};
+var render7 = function render8() {
+  var _vm = this, _c = _vm._self._c, _setup = _vm._self._setupProxy;
+  return _c("button", { class: _vm.$slots.default ? void 0 : [_vm.$style.button, { [_vm.$style.isActive]: _vm.isActive }], attrs: { "type": "button", "title": _vm.title, "aria-label": _vm.title, "aria-pressed": _vm.isActive ? "true" : "false" }, on: { "click": function($event) {
+    return _vm.$emit("click");
+  } } }, [_vm.$slots.default ? _vm._t("default") : [_c("span", { class: _vm.$style.icon, style: { width: _vm.size + "px", height: _vm.size + "px" } }, [void 0 !== _vm.icon ? _c("img", { class: _vm.$style.image, attrs: { "src": _vm.icon, "alt": "" } }) : _c("svg", { class: _vm.$style.leaf, attrs: { "viewBox": "-0.55 -0.55 1.1 1.1", "aria-hidden": "true", "focusable": "false" } }, [_c("path", { attrs: { "d": _setup.leafPath } })]), _vm._v(" "), void 0 !== _vm.badge ? _c("span", { class: _vm.$style.badge }, [_vm._v(_vm._s(_vm.badge))]) : _vm._e()]), _vm._v(" "), _vm.label ? _c("span", { class: _vm.$style.label }, [_vm._v(_vm._s(_vm.label))]) : _vm._e()]], 2);
+};
+var staticRenderFns4 = [];
+__script6.render = render7;
+__script6.staticRenderFns = staticRenderFns4;
+var __style2 = { "button": "sf-leaf-button__button", "icon": "sf-leaf-button__icon", "leaf": "sf-leaf-button__leaf", "image": "sf-leaf-button__image", "isActive": "sf-leaf-button__isActive", "badge": "sf-leaf-button__badge", "label": "sf-leaf-button__label" };
+var _a2;
+__script6.beforeCreate = [provideStyle(__style2)].concat((_a2 = __script6.beforeCreate) != null ? _a2 : []);
+var LeafButton_default = __script6;
+
+// src/LeavesFallTimedButton.vue
+var __script7 = {
+  __name: "LeavesFallTimedButton",
+  props: {
+    /** Длительность листопада, с. По умолчанию — длительность хука (10). */
+    durationSeconds: { type: Number, default: void 0 },
+    /** Ссылка на картинку-иконку: заменяет лист. Со слотом не используется. */
+    icon: { type: String, default: void 0 },
+    /** Подпись под листом; без неё кнопка — только лист с цифрой длительности в углу. Со слотом не рисуется. */
+    label: { type: String, default: void 0 },
+    /** Подсказка и доступное имя кнопки. По умолчанию — «Листья на N секунд». */
+    title: { type: String, default: void 0 },
+    /** Размер листа, px. Со слотом не используется. */
+    size: { type: Number, default: void 0 }
+  },
+  setup(__props) {
+    const props = __props;
+    const { isTimedRunning, timedDurationSeconds, toggleTimed } = useLeavesFall();
+    const seconds = computed3(() => {
+      var _a4;
+      return (_a4 = props.durationSeconds) != null ? _a4 : timedDurationSeconds.value;
+    });
+    const declineSeconds = (count) => {
+      const mod10 = count % 10;
+      const mod100 = count % 100;
+      if (11 <= mod100 && 14 >= mod100) {
+        return "секунд";
+      }
+      if (1 === mod10) {
+        return "секунду";
+      }
+      return 2 <= mod10 && 4 >= mod10 ? "секунды" : "секунд";
+    };
+    const buttonTitle = computed3(() => {
+      var _a4;
+      return (_a4 = props.title) != null ? _a4 : `Листья на ${seconds.value} ${declineSeconds(seconds.value)}`;
+    });
+    return { __sfc: true, props, isTimedRunning, timedDurationSeconds, toggleTimed, seconds, declineSeconds, buttonTitle, LeafButton: LeafButton_default };
+  }
+};
+var render9 = function render10() {
+  var _vm = this, _c = _vm._self._c, _setup = _vm._self._setupProxy;
+  return _c(_setup.LeafButton, { attrs: { "is-active": _setup.isTimedRunning, "icon": _vm.icon, "badge": _setup.seconds, "label": _vm.label, "title": _setup.buttonTitle, "size": _vm.size }, on: { "click": function($event) {
+    return _setup.toggleTimed(_setup.seconds);
+  } } }, [_vm._t("default")], 2);
+};
+var staticRenderFns5 = [];
+__script7.render = render9;
+__script7.staticRenderFns = staticRenderFns5;
+var LeavesFallTimedButton_default = __script7;
+
+// src/LeavesFallToggleButton.vue
+var __script8 = {
+  __name: "LeavesFallToggleButton",
+  props: {
+    /** Ссылка на картинку-иконку: заменяет лист. Со слотом не используется. */
+    icon: { type: String, default: void 0 },
+    /** Подпись под листом; без неё кнопка — только лист. Со слотом не рисуется. */
+    label: { type: String, default: void 0 },
+    /** Подсказка и доступное имя кнопки. */
+    title: { type: String, default: "Листья" },
+    /** Размер листа, px. Со слотом не используется. */
+    size: { type: Number, default: void 0 }
+  },
+  setup(__props) {
+    const { isEnabled, toggle } = useLeavesFall();
+    return { __sfc: true, isEnabled, toggle, LeafButton: LeafButton_default };
+  }
+};
+var render11 = function render12() {
+  var _vm = this, _c = _vm._self._c, _setup = _vm._self._setupProxy;
+  return _c(_setup.LeafButton, { attrs: { "is-active": _setup.isEnabled, "icon": _vm.icon, "label": _vm.label, "title": _vm.title, "size": _vm.size }, on: { "click": _setup.toggle } }, [_vm._t("default")], 2);
+};
+var staticRenderFns6 = [];
+__script8.render = render11;
+__script8.staticRenderFns = staticRenderFns6;
+var LeavesFallToggleButton_default = __script8;
+
+// src/SnowFall.vue
+import { snowFallKind as snowFallKind2 } from "seasons-fall";
+var __default__3 = {
+  render: () => null
+};
+var __script9 = /* @__PURE__ */ Object.assign(__default__3, {
+  __name: "SnowFall",
+  props: fallProps,
+  setup(__props) {
+    const props = __props;
+    useFallComponent(snowFallKind2, props);
+    return { __sfc: true, props, snowFallKind: snowFallKind2, fallProps, useFallComponent };
+  }
+});
+var SnowFall_default = __script9;
+
+// src/SnowFallTimedButton.vue
+import { computed as computed4 } from "vue";
+
+// src/SnowButton.vue
+injectStyle("sf-snow-button", "\n.sf-snow-button__button {\n	display: inline-flex;\n	flex-direction: column;\n	gap: 2px;\n	align-items: center;\n	padding: 6px;\n	border: 0;\n	background: none;\n	color: inherit;\n	font: inherit;\n	cursor: pointer;\n}\n\n.sf-snow-button__icon {\n	position: relative;\n	display: block;\n	line-height: 0;\n}\n\n.sf-snow-button__flake {\n	display: block;\n	width: 100%;\n	height: 100%;\n	transition: filter 0.2s ease-out;\n}\n\n/* Погасшая кнопка — снежинка цветом текста приложения, полупрозрачная */\n.sf-snow-button__flake path {\n	fill: currentColor;\n	fill-opacity: 0.4;\n	transition: fill 0.2s ease-out, fill-opacity 0.2s ease-out;\n}\n\n/* Погасшая кнопка под курсором — снежинка уплотняется */\n.sf-snow-button__button:not(.sf-snow-button__isActive):hover .sf-snow-button__flake path {\n	fill-opacity: 0.65;\n}\n\n/* Своя картинка: та же логика яркости, что у снежинки */\n.sf-snow-button__image {\n	display: block;\n	width: 100%;\n	height: 100%;\n	object-fit: contain;\n	opacity: 0.45;\n	transition: opacity 0.2s ease-out;\n}\n\n.sf-snow-button__button:not(.sf-snow-button__isActive):hover .sf-snow-button__image {\n	opacity: 0.7;\n}\n\n/* Горящая кнопка — белая снежинка с подсветкой */\n.sf-snow-button__isActive .sf-snow-button__flake {\n	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)) drop-shadow(0 0 6px rgba(255, 255, 255, 0.6));\n}\n\n.sf-snow-button__isActive .sf-snow-button__flake path {\n	fill: var(--seasons-fall-snow-color, #ffffff);\n	fill-opacity: 1;\n}\n\n.sf-snow-button__isActive .sf-snow-button__image {\n	opacity: 1;\n	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)) drop-shadow(0 0 6px rgba(255, 255, 255, 0.6));\n}\n\n.sf-snow-button__badge {\n	position: absolute;\n	top: -4px;\n	right: -8px;\n	min-width: 16px;\n	padding: 0 4px;\n	border-radius: 8px;\n	background: var(--seasons-fall-snow-badge-background, #c9552b);\n	color: #ffffff;\n	font-size: 10px;\n	font-weight: 700;\n	line-height: 1.6;\n	text-align: center;\n}\n\n.sf-snow-button__label {\n	font-size: 12px;\n	line-height: 1.4;\n}\n\n.sf-snow-button__button:focus-visible {\n	border-radius: 8px;\n	outline: 2px solid var(--seasons-fall-snow-color, #ffffff);\n	outline-offset: 2px;\n}\n\n@media (prefers-reduced-motion: reduce) {\n	.sf-snow-button__flake,\n	.sf-snow-button__flake path,\n	.sf-snow-button__image {\n		transition: none;\n	}\n}\n");
+var __script10 = {
+  __name: "SnowButton",
+  props: {
+    /** Горит ли кнопка: режим снегопада идёт. */
+    isActive: { type: Boolean, default: false },
+    /** Ссылка на картинку-иконку: заменяет снежинку. Со слотом не используется. */
+    icon: { type: String, default: void 0 },
+    /** Цифра в углу снежинки — например, длительность в секундах; без неё угла нет. Со слотом не рисуется. */
+    badge: { type: [Number, String], default: void 0 },
+    /** Подпись под снежинкой; без неё кнопка — только снежинка. Со слотом не рисуется. */
+    label: { type: String, default: void 0 },
+    /** Подсказка и доступное имя кнопки. */
+    title: { type: String, required: true },
+    /** Размер снежинки, px; по умолчанию 40. Со слотом не используется. */
+    size: { type: Number, default: 40 }
+  },
+  emits: ["click"],
+  setup(__props) {
+    return { __sfc: true };
+  }
+};
+var render13 = function render14() {
+  var _vm = this, _c = _vm._self._c, _setup = _vm._self._setupProxy;
+  return _c("button", { class: _vm.$slots.default ? void 0 : [_vm.$style.button, { [_vm.$style.isActive]: _vm.isActive }], attrs: { "type": "button", "title": _vm.title, "aria-label": _vm.title, "aria-pressed": _vm.isActive ? "true" : "false" }, on: { "click": function($event) {
+    return _vm.$emit("click");
+  } } }, [_vm.$slots.default ? _vm._t("default") : [_c("span", { class: _vm.$style.icon, style: { width: _vm.size + "px", height: _vm.size + "px" } }, [void 0 !== _vm.icon ? _c("img", { class: _vm.$style.image, attrs: { "src": _vm.icon, "alt": "" } }) : _c("svg", { class: _vm.$style.flake, attrs: { "viewBox": "0 0 24 24", "aria-hidden": "true", "focusable": "false" } }, [_c("path", { attrs: { "fill": "currentColor", "fill-rule": "evenodd", "clip-rule": "evenodd", "d": "M12 2.25C12.4142 2.25 12.75 2.58579 12.75 3V4.48438L13.5478 3.88184C13.8782 3.63217 14.3488 3.698 14.5986 4.02832C14.8479 4.35867 14.7823 4.82942 14.4521 5.0791L12.75 6.36523V8.6875L14.4892 9.69336L16.4912 8.53711L16.7558 6.40723C16.807 5.99642 17.1818 5.70491 17.5927 5.75586C18.0035 5.80708 18.296 6.1819 18.2451 6.59277L18.1191 7.59766L19.415 6.85059C19.7737 6.64363 20.2323 6.76643 20.4394 7.125C20.6464 7.48365 20.5236 7.94228 20.165 8.14941L18.872 8.89551L19.8027 9.28906C20.1836 9.45045 20.3619 9.89026 20.2011 10.2715C20.04 10.6529 19.6002 10.8317 19.2187 10.6709L17.2431 9.83594L15.2402 10.9932V13.0068L17.2421 14.1631L19.2187 13.3291C19.6 13.1684 20.0399 13.3464 20.2011 13.7275C20.3622 14.1087 20.1835 14.5484 19.8027 14.71L18.8711 15.1025L20.165 15.8506C20.5234 16.0578 20.6463 16.5164 20.4394 16.875C20.2323 17.2334 19.7736 17.3571 19.415 17.1504L18.1191 16.4014L18.2451 17.4072C18.296 17.8181 18.0035 18.1929 17.5927 18.2441C17.1817 18.2951 16.8068 18.0029 16.7558 17.5918L16.4912 15.4619L14.4902 14.3057L12.75 15.3125V17.6338L14.4521 18.9219C14.7823 19.1717 14.8483 19.6423 14.5986 19.9727C14.3488 20.3029 13.8782 20.3679 13.5478 20.1182L12.75 19.5146V21C12.7499 21.4142 12.4141 21.75 12 21.75C11.5858 21.75 11.25 21.4141 11.25 21V19.5029L10.4443 20.1172C10.1146 20.3678 9.64419 20.3032 9.39352 19.9736C9.14293 19.6439 9.20646 19.1735 9.53609 18.9229L11.25 17.6201V15.3125L9.50875 14.3057L7.49801 15.4668L7.23434 17.5918C7.18338 18.0026 6.80919 18.2947 6.3984 18.2441C5.98733 18.1932 5.69508 17.8183 5.74606 17.4072L5.8691 16.4072L4.58492 17.1504C4.22637 17.3571 3.76762 17.2333 3.56051 16.875C3.35367 16.5164 3.47646 16.0577 3.83492 15.8506L5.12399 15.1055L4.18844 14.71C3.80707 14.5487 3.62886 14.109 3.79 13.7275C3.95147 13.3466 4.39114 13.168 4.77242 13.3291L6.75289 14.165L8.75973 13.0068V10.9932L6.75192 9.83398L4.77242 10.6709C4.39091 10.8321 3.95124 10.6529 3.79 10.2715C3.62894 9.88999 3.80699 9.45026 4.18844 9.28906L5.12301 8.89355L3.83492 8.14941C3.47626 7.94229 3.35343 7.48369 3.56051 7.125C3.76762 6.76632 4.22622 6.64351 4.58492 6.85059L5.8691 7.5918L5.74606 6.59277C5.69508 6.18171 5.98733 5.80683 6.3984 5.75586C6.80902 5.70532 7.18314 5.99666 7.23434 6.40723L7.49801 8.53223L9.50973 9.69336L11.25 8.68652V6.37988L9.53609 5.07715C9.20672 4.82649 9.14315 4.35601 9.39352 4.02637C9.64423 3.69693 10.1146 3.63326 10.4443 3.88379L11.25 4.49512V3C11.25 2.5858 11.5858 2.25002 12 2.25ZM10.2597 10.9922V13.0068L11.999 14.0127L13.7402 13.0068V10.9922L11.999 9.98633L10.2597 10.9922Z" } })]), _vm._v(" "), void 0 !== _vm.badge ? _c("span", { class: _vm.$style.badge }, [_vm._v(_vm._s(_vm.badge))]) : _vm._e()]), _vm._v(" "), _vm.label ? _c("span", { class: _vm.$style.label }, [_vm._v(_vm._s(_vm.label))]) : _vm._e()]], 2);
+};
+var staticRenderFns7 = [];
+__script10.render = render13;
+__script10.staticRenderFns = staticRenderFns7;
+var __style3 = { "button": "sf-snow-button__button", "icon": "sf-snow-button__icon", "flake": "sf-snow-button__flake", "isActive": "sf-snow-button__isActive", "image": "sf-snow-button__image", "badge": "sf-snow-button__badge", "label": "sf-snow-button__label" };
+var _a3;
+__script10.beforeCreate = [provideStyle(__style3)].concat((_a3 = __script10.beforeCreate) != null ? _a3 : []);
+var SnowButton_default = __script10;
+
+// src/SnowFallTimedButton.vue
+var __script11 = {
+  __name: "SnowFallTimedButton",
+  props: {
+    /** Длительность снегопада, с. По умолчанию — длительность хука (10). */
+    durationSeconds: { type: Number, default: void 0 },
+    /** Ссылка на картинку-иконку: заменяет снежинку. Со слотом не используется. */
+    icon: { type: String, default: void 0 },
+    /** Подпись под снежинкой; без неё кнопка — только снежинка с цифрой длительности в углу. Со слотом не рисуется. */
+    label: { type: String, default: void 0 },
+    /** Подсказка и доступное имя кнопки. По умолчанию — «Снег на N секунд». */
+    title: { type: String, default: void 0 },
+    /** Размер снежинки, px. Со слотом не используется. */
+    size: { type: Number, default: void 0 }
+  },
+  setup(__props) {
+    const props = __props;
+    const { isTimedRunning, timedDurationSeconds, toggleTimed } = useSnowFall();
+    const seconds = computed4(() => {
+      var _a4;
+      return (_a4 = props.durationSeconds) != null ? _a4 : timedDurationSeconds.value;
+    });
+    const declineSeconds = (count) => {
+      const mod10 = count % 10;
+      const mod100 = count % 100;
+      if (11 <= mod100 && 14 >= mod100) {
+        return "секунд";
+      }
+      if (1 === mod10) {
+        return "секунду";
+      }
+      return 2 <= mod10 && 4 >= mod10 ? "секунды" : "секунд";
+    };
+    const buttonTitle = computed4(() => {
+      var _a4;
+      return (_a4 = props.title) != null ? _a4 : `Снег на ${seconds.value} ${declineSeconds(seconds.value)}`;
+    });
+    return { __sfc: true, props, isTimedRunning, timedDurationSeconds, toggleTimed, seconds, declineSeconds, buttonTitle, SnowButton: SnowButton_default };
+  }
+};
+var render15 = function render16() {
+  var _vm = this, _c = _vm._self._c, _setup = _vm._self._setupProxy;
+  return _c(_setup.SnowButton, { attrs: { "is-active": _setup.isTimedRunning, "icon": _vm.icon, "badge": _setup.seconds, "label": _vm.label, "title": _setup.buttonTitle, "size": _vm.size }, on: { "click": function($event) {
+    return _setup.toggleTimed(_setup.seconds);
+  } } }, [_vm._t("default")], 2);
+};
+var staticRenderFns8 = [];
+__script11.render = render15;
+__script11.staticRenderFns = staticRenderFns8;
+var SnowFallTimedButton_default = __script11;
+
+// src/SnowFallToggleButton.vue
+var __script12 = {
+  __name: "SnowFallToggleButton",
+  props: {
+    /** Ссылка на картинку-иконку: заменяет снежинку. Со слотом не используется. */
+    icon: { type: String, default: void 0 },
+    /** Подпись под снежинкой; без неё кнопка — только снежинка. Со слотом не рисуется. */
+    label: { type: String, default: void 0 },
+    /** Подсказка и доступное имя кнопки. */
+    title: { type: String, default: "Снег" },
+    /** Размер снежинки, px. Со слотом не используется. */
+    size: { type: Number, default: void 0 }
+  },
+  setup(__props) {
+    const { isEnabled, toggle } = useSnowFall();
+    return { __sfc: true, isEnabled, toggle, SnowButton: SnowButton_default };
+  }
+};
+var render17 = function render18() {
+  var _vm = this, _c = _vm._self._c, _setup = _vm._self._setupProxy;
+  return _c(_setup.SnowButton, { attrs: { "is-active": _setup.isEnabled, "icon": _vm.icon, "label": _vm.label, "title": _vm.title, "size": _vm.size }, on: { "click": _setup.toggle } }, [_vm._t("default")], 2);
+};
+var staticRenderFns9 = [];
+__script12.render = render17;
+__script12.staticRenderFns = staticRenderFns9;
+var SnowFallToggleButton_default = __script12;
+export {
+  FluffFall_default as FluffFall,
+  FluffFallTimedButton_default as FluffFallTimedButton,
+  FluffFallToggleButton_default as FluffFallToggleButton,
+  LeavesFall_default as LeavesFall,
+  LeavesFallTimedButton_default as LeavesFallTimedButton,
+  LeavesFallToggleButton_default as LeavesFallToggleButton,
+  SnowFall_default as SnowFall,
+  SnowFallTimedButton_default as SnowFallTimedButton,
+  SnowFallToggleButton_default as SnowFallToggleButton,
+  useFall,
+  useFluffFall,
+  useLeavesFall,
+  useSnowFall
+};

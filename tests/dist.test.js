@@ -1,0 +1,94 @@
+// @vitest-environment node
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {describe, expect, test, vi} from 'vitest';
+import Vue from 'vue';
+import {createRenderer} from 'vue-server-renderer';
+
+const require = createRequire(import.meta.url);
+
+/**
+ * Рендер компонента в строку так, как это делает сервер Nuxt: Vue 2.7 + vue-server-renderer, без документа.
+ *
+ * @param {import('vue').Component} Component
+ * @param {Record<string, unknown>} [props]
+ * @param {string} [className] Класс проекта на кнопке.
+ * @param {(h: Function) => unknown[]} [slotContent] Внутренности слота: vnode'ы, собранные через h.
+ *
+ * @returns {Promise<string>}
+ */
+const renderToString = async (Component, props = {}, className = undefined, slotContent = null) => {
+	const vm = new Vue({render: (h) => h(Component, {class: className, props}, (slotContent ? slotContent(h) : undefined))});
+
+	return createRenderer().renderToString(vm);
+};
+
+describe('dist/: the compiled package in Node (SSR)', () => {
+	test('The CommonJS entry loads without a document and renders the buttons with baked class names', async () => {
+		const {SnowFallToggleButton, LeavesFallTimedButton, FluffFallToggleButton, SnowFall} = require('../dist/index.cjs');
+
+		const toggle = await renderToString(SnowFallToggleButton);
+		const timed  = await renderToString(LeavesFallTimedButton);
+		const fluff  = await renderToString(FluffFallToggleButton);
+		const layer  = await renderToString(SnowFall);
+
+		expect(toggle).toContain('<button');
+		expect(toggle).toContain('aria-pressed="false"');
+		expect(toggle).toContain('class="sf-snow-button__button"');
+		expect(toggle).toContain('<svg');
+		expect(timed).toContain('sf-leaf-button__button');
+		expect(timed).toContain('sf-leaf-button__badge');
+		expect(fluff).toContain('sf-fluff-button__button');
+		expect(layer).toBe('<!---->');
+		expect('undefined' === typeof globalThis.document).toBe(true);
+	});
+
+	test('A slotted button comes out unstyled: the project class only, no library classes', async () => {
+		const {SnowFallToggleButton} = require('../dist/index.cjs');
+		const html                   = await renderToString(SnowFallToggleButton, {}, 'project-button', (h) => [h('span', {class: 'mark'}, 'Своя иконка')]);
+
+		expect(html).toContain('class="project-button"');
+		expect(html).toContain('<span class="mark">Своя иконка</span>');
+		expect(html).not.toContain('sf-');
+		expect(html).toContain('aria-pressed="false"');
+	});
+
+	test('The ESM entry imports in Node and exposes the same API', async () => {
+		const api = await import('../dist/index.mjs');
+
+		expect(typeof api.SnowFallToggleButton.render).toBe('function');
+		expect(typeof api.useSnowFall).toBe('function');
+		expect(Object.keys(api).sort()).toEqual(Object.keys(require('../dist/index.cjs')).sort());
+	});
+
+	test('dist/index.css carries every style the runtime injects: an SSR project connects it and gets the styles with the markup', async () => {
+		/** CSS, который сборка вставляет в <style> при загрузке модуля: собирается подложным document. */
+		const injected = [];
+
+		/** Ключи вставленных блоков - префиксы файлов стилей. */
+		const ids = [];
+
+		vi.stubGlobal('document', {
+			createElement: () => ({setAttribute: (name, value) => ids.push(value), set textContent(css) { injected.push(css); }}),
+			head:          {appendChild() {}},
+		});
+		vi.resetModules();
+		await import('../dist/index.mjs');
+		vi.unstubAllGlobals();
+
+		const file = readFileSync(new URL('../dist/index.css', import.meta.url), 'utf8');
+
+		expect(ids.sort()).toEqual(['sf-fluff-button', 'sf-leaf-button', 'sf-snow-button']);
+		expect(injected.length).toBe(ids.length);
+
+		for (const css of injected) {
+			expect(file).toContain(css);
+		}
+
+		expect(file).toContain('/*! seasons-fall-vue2 v');
+		expect(file).toContain('.sf-snow-button__button');
+		expect(file).toContain('.sf-leaf-button__leaf');
+		expect(file).toContain('.sf-fluff-button__fluff');
+		expect('undefined' === typeof globalThis.document).toBe(true);
+	});
+});

@@ -14,9 +14,9 @@ Vue 2.7-адаптер для [seasons-fall](https://github.com/vnucka/seasons-f
 - Слои ничего не рендерят - частицы рисуются на canvas поверх страницы.
 - Два взаимоисключающих режима: постоянный и «на N секунд».
 - Любое выключение мягкое - хвост долетает.
-- Иконку любой кнопки можно заменить своей картинкой (проп `icon`) или любой разметкой (слот).
+- Иконку любой кнопки можно заменить своей картинкой (проп `icon`) или любой разметкой (слот - тогда кнопка выходит без стилей библиотеки, вид задаёт проект).
 - Снег, листья и пух независимы - у каждого своё состояние.
-- Безопасен для SSR: на сервере слой не создаётся.
+- Собран и безопасен для SSR: в пакете нет `.vue`-файлов, Nuxt 2 и Node грузят его без настройки; на сервере слой не создаётся, стили кнопок для SSR - в `dist/index.css`.
 
 ## Установка
 
@@ -31,13 +31,23 @@ npm i seasons-fall-vue2
 Из GitHub, без реестра (нужен `git`):
 
 ```bash
-npm i github:vnucka/seasons-fall-vue2#v1.1.0 github:vnucka/seasons-fall#v1.1.0
+npm i github:vnucka/seasons-fall-vue2#v1.2.0 github:vnucka/seasons-fall#v1.1.0
 ```
 
-`#v1.1.0` - теги релизов, подойдёт и `#semver:^1.0.0`.
+`#v1.2.0` - теги релизов, подойдёт и `#semver:^1.0.0`.
 
-Нужен `vue ^2.7` - последний Vue 2, только в нём есть Composition API (Vue 2.6 и старше не подойдут). Адаптер отдаётся исходником: `.vue`-файлы компилируются сборщиком приложения (`@vitejs/plugin-vue2`, `vue-loader` 15.10+) - так же, как его собственные компоненты.
-Если сборщик не подхватит `.vue`-файлы из `node_modules`, добавьте `'seasons-fall-vue2'` (и `'seasons-fall'`) в `build.transpile` (Nuxt 2) или в `transpileDependencies` (vue-cli) - это же включит современный синтаксис ядра (`?.`, `??`).
+Нужен `vue ^2.7` - последний Vue 2, только в нём есть Composition API (Vue 2.6 и старше не подойдут).
+Адаптер собран: `dist/index.mjs` (ESM - для сборщиков) и `dist/index.cjs` (CommonJS - для Node и SSR), без `.vue`-файлов - Nuxt 2, Vue CLI и Vite подхватывают его без `build.transpile` и какой-либо настройки.
+Стили кнопок едут внутри JS и вставляются в документ на клиенте, а разметка сервера и клиента совпадает - имена классов запечены при сборке.
+Для SSR те же правила собраны в `dist/index.css`: пока не выполнится JS, кнопка с иконкой библиотеки выходила бы без стилей, поэтому подключите файл в Nuxt - и стили приходят вместе с разметкой:
+
+```js
+// nuxt.config.js
+css: ['seasons-fall-vue2/dist/index.css'],
+```
+
+В Vite и Vue CLI - импортом `seasons-fall-vue2/dist/index.css` в точке входа. Кнопка со слотом в этом не нуждается: её стили - это CSS-модуль проекта.
+Ядро `seasons-fall` отдаётся исходником: если сборщик не подхватит современный синтаксис (`?.`, `??`) из его `node_modules`, добавьте `'seasons-fall'` в `build.transpile` (Nuxt 2) или в `transpileDependencies` (vue-cli).
 
 ## Использование
 
@@ -80,7 +90,7 @@ import {FluffFallTimedButton, FluffFallToggleButton, LeavesFallTimedButton, Leav
 		<SnowFallToggleButton label="Снег" />
 		<SnowFallTimedButton label="На 10 секунд" />
 		<SnowFallToggleButton icon="/flake.svg" label="Своя картинка" />
-		<SnowFallToggleButton label="Свой слот">
+		<SnowFallToggleButton class="star-button" title="Своя иконка">
 			<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
 				<path d="M12 2v20M2 12h20" />
 			</svg>
@@ -97,17 +107,18 @@ import {FluffFallTimedButton, FluffFallToggleButton, LeavesFallTimedButton, Leav
 
 - `<SnowFallToggleButton>`, `<LeavesFallToggleButton>`, `<FluffFallToggleButton>` - постоянный режим: включает и выключает, горит, пока режим включён.
 - `<SnowFallTimedButton>`, `<LeavesFallTimedButton>`, `<FluffFallTimedButton>` - режим «на N секунд»: горит, пока идёт отсчёт, затем гаснет, а запущенные частицы долетают. В углу - цифра длительности.
-- Иконку любой кнопки можно заменить своей: проп `icon` - картинка по ссылке, слот - любая разметка (приоритетнее). Своя иконка гаснет и загорается так же, как исходная.
+- Иконку любой кнопки можно заменить своей: проп `icon` - картинка по ссылке (гаснет и загорается, как исходная), слот - любая разметка, он приоритетнее.
+- Со слотом кнопка - `<button>` без единого класса библиотеки: вид задаёт проект своим классом через `class`, а состояние - селектором `[aria-pressed="true"]`. Проп `icon`, `label`, `size` и цифра длительности со слотом не действуют - остаётся только разметка слота.
 - Режимы взаимоисключающие: постоянная кнопка прерывает отсчёт, кнопка «на время» выключает постоянный режим.
 - Слоя рядом с кнопками может не быть: кнопка запускает слой сама, а параметры осадков задают хуком - `useSnowFall({settle: true})`.
 - Состояние кнопок читается атрибутом `aria-pressed`.
 
 | Проп | Тип | По умолчанию | Что это |
 | --- | --- | --- | --- |
-| `icon` | `string` | - | Ссылка на картинку, заменяет снежинку, лист или пушинку. Приоритет ниже слота |
-| `label` | `string` | - | Подпись под снежинкой, листом или пушинкой. Без неё кнопка - только картинка |
+| `icon` | `string` | - | Ссылка на картинку, заменяет снежинку, лист или пушинку. Со слотом не используется |
+| `label` | `string` | - | Подпись под снежинкой, листом или пушинкой. Без неё кнопка - только картинка. Со слотом не рисуется |
 | `title` | `string` | «Снег», «Листья» или «Пух», у кнопок «на время» - «…на N секунд» | Подсказка и доступное имя кнопки (`title`, `aria-label`) |
-| `size` | `number` | `40` | Размер снежинки, листа или пушинки, px |
+| `size` | `number` | `40` | Размер снежинки, листа или пушинки, px. Со слотом не используется |
 | `durationSeconds` | `number` | `10` | Только у кнопок «на время»: длительность осадков, с |
 
 Вид кнопки настраивается кастомными свойствами:
@@ -121,6 +132,27 @@ import {FluffFallTimedButton, FluffFallToggleButton, LeavesFallTimedButton, Leav
 | `--seasons-fall-fluff-color` | горящая пушинка и рамка фокуса | `#ffffff` |
 | `--seasons-fall-fluff-seed-color` | семечко пушинки | `#6e553c` |
 | `--seasons-fall-fluff-badge-background` | фон цифры у кнопок-пушинок | `#c9552b` |
+
+#### Своя кнопка через слот
+
+Кнопка со слотом - голый `<button>`: браузерный сброс (рамка, фон, отступы, курсор) и весь вид - на совести проекта, библиотека не добавляет ни класса, ни стиля.
+Класс проекта попадает на `<button>` через обычный `class`, а горящая кнопка отличается атрибутом `aria-pressed="true"` - по нему и стилизуют включённое состояние.
+
+```vue
+<script setup>
+import {SnowFallToggleButton} from 'seasons-fall-vue2'
+</script>
+
+<template>
+	<header>
+		<SnowFallToggleButton :class="$style.button" title="Снег">
+			<div :class="$style.icon" />
+		</SnowFallToggleButton>
+	</header>
+</template>
+```
+
+`.button` в стилях проекта - сброс (`border: 0`, `background: none`, `padding: 0`, `cursor: pointer`) плюс вид погасшей кнопки, `.button[aria-pressed="true"]` - вид горящей; `.icon` - любая разметка, например div с `mask-image` и `background-color: currentColor`.
 
 Посмотреть кнопки вживую - [examples/index.html](examples/index.html) (после `npm run build`).
 
@@ -176,7 +208,7 @@ const {isEnabled, toggle} = useFall(leavesFallKind, {settle: true});
 - Любое выключение мягкое: `disable()`, `stopTimed()`, истечение отсчёта - хвост долетает.
 - Жёсткое `stop()` - при размонтировании слоя: снимает слой и сбрасывает оба режима.
 - Проп `enabled` работает только при монтировании, дальше состоянием управляет хук.
-- На сервере (SSR) слой не создаётся, ошибок нет.
+- На сервере (SSR) пакет грузится как есть - без `transpile`: слой не создаётся, стили из JS не вставляются (для SSR их отдаёт `dist/index.css`), ошибок нет.
 - `prefers-reduced-motion`, пауза в скрытой вкладке, `pixelRatio` и `fps` - наследуются от ядра.
 
 ## Разработка
@@ -185,9 +217,10 @@ const {isEnabled, toggle} = useFall(leavesFallKind, {settle: true});
 
 ```bash
 npm install
-npm test               # все тесты (vitest, happy-dom, Vue 2.7)
+npm test               # все тесты (vitest, happy-dom, Vue 2.7), перед ними пересобирается dist/
 npm run test:watch
 npm run check          # строгая проверка типов (tsc по JSDoc), генерация types/ и их самопроверка (skipLibCheck выключен)
+npm run build:dist     # dist/index.{mjs,cjs,css}: сборка адаптера (esbuild + компилятор Vue 2.7), выполняется в pretest и prepublishOnly
 npm run build          # страница-пример кнопок: examples/dist/vue-example.{js,css}
 ```
 
@@ -195,6 +228,7 @@ npm run build          # страница-пример кнопок: examples/di
 src/
 	useFall.js                      хуки: общие слой и состояние на всё приложение для каждого вида
 	fallProps.js                    пропсы слоёв
+	style.js                        стили сборки dist: вставка CSS-строк в документ на клиенте, карта классов - в $style
 	SnowFall.vue                    компонент-слой снега
 	LeavesFall.vue                  компонент-слой листопада
 	FluffFall.vue                   компонент-слой пуха
@@ -208,11 +242,13 @@ src/
 	FluffFallToggleButton.vue       кнопка-пушинка постоянного пуха
 	FluffFallTimedButton.vue        кнопка-пушинка пуха «на время»
 	index.js                        публичный API адаптера
+scripts/build.mjs                 сборка dist/: SFC компилирует компилятор Vue 2.7, классы CSS-модулей получают имена sf-<файл>__<класс>
+dist/                             собранный пакет: index.mjs (ESM для сборщиков), index.cjs (CommonJS для Node и SSR) и index.css (стили кнопок для SSR)
 types/                            d.ts: генерируются из JSDoc командой npm run check, d.ts слоёв и кнопок написаны вручную
 tests/                            тесты, examples/ - страница-пример кнопок
 ```
 
-`types/` хранится в репозитории: пакет отдаётся как есть, без сборки у потребителя. После правок в `src/` выполняйте `npm run check && npm test`.
+`dist/` и `types/` хранятся в репозитории: пакет отдаётся как есть, без сборки у потребителя. После правок в `src/` выполняйте `npm run check && npm test` - тесты сами пересобирают `dist/`.
 
 ## Лицензия
 
