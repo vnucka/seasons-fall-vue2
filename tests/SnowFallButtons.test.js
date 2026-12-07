@@ -40,21 +40,22 @@ const loadVue = async () => {
 };
 
 /**
- * Смонтировать компонент с пропсами в новом корне на странице.
+ * Смонтировать компонент с пропсами (и, если задано, содержимым слота) в новом корне на странице.
  *
  * @param {Awaited<ReturnType<loadVue>>} vue
  * @param {import('vue').Component} component
  * @param {Record<string, unknown>} [props]
+ * @param {(h: Function) => unknown[]} [slotContent] Внутренности слота: vnode'ы, собранные через h.
  *
  * @returns {Promise<{root: HTMLElement, app: {unmount: () => void}, button: HTMLButtonElement}>}
  */
-const mount = async (vue, component, props = {}) => {
+const mount = async (vue, component, props = {}, slotContent = null) => {
 	const root = document.createElement('div');
 
 	document.body.append(root);
 
 	const vm = new vue.Vue({
-		render: (h) => h(component, {props}),
+		render: (h) => h(component, {props}, (slotContent ? slotContent(h) : undefined)),
 	});
 
 	// Vue 2 заменяет элемент, переданный в $mount, корневым элементом компонента — монтируем без элемента и вставляем итог в root
@@ -83,25 +84,25 @@ describe('SnowFallToggleButton', () => {
 		document.body.innerHTML = '';
 	});
 
-	test('Is a flake button: the SVG circle is the round flake the falling snow is drawn with', async () => {
+	test('Is a flake button: the SVG is the default snowflake contour', async () => {
 		const vue    = await loadVue();
 		const {root} = await mount(vue, vue.snowFallToggleButton);
 
-		const button  = root.querySelector('button');
-		const svg     = root.querySelector('svg');
-		const circles = svg.querySelectorAll('circle');
+		const button = root.querySelector('button');
+		const svg    = root.querySelector('svg');
+		const paths  = svg.querySelectorAll('path');
 
 		expect(button.type).toBe('button');
 		expect(button.getAttribute('type')).toBe('button');
 		expect(button.getAttribute('aria-pressed')).toBe('false');
 		expect(button.getAttribute('aria-label')).toBe('Снег');
 		expect(button.getAttribute('title')).toBe('Снег');
-		expect(svg.getAttribute('viewBox')).toBe('-0.55 -0.55 1.1 1.1');
-		// Снежинка — тот же круглый кружок, которым рисуются снежинки слоя
-		expect(circles).toHaveLength(1);
-		expect(circles[0].getAttribute('cx')).toBe('0');
-		expect(circles[0].getAttribute('cy')).toBe('0');
-		expect(circles[0].getAttribute('r')).toBe('0.42');
+		expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
+		// Снежинка — один замкнутый контур о шести лучах, заливка цветом текста
+		expect(paths).toHaveLength(1);
+		expect(paths[0].getAttribute('fill')).toBe('currentColor');
+		// Кругов нет: кнопка — контурная снежинка, а не круглые снежинки слоя
+		expect(svg.querySelectorAll('circle')).toHaveLength(0);
 		// Погасшая кнопка без подписи — только снежинка
 		expect(root.textContent).toBe('');
 	});
@@ -177,6 +178,36 @@ describe('SnowFallToggleButton', () => {
 
 		expect(button.getAttribute('title')).toBe('Запустить снег');
 		expect(button.getAttribute('aria-label')).toBe('Запустить снег');
+	});
+
+	test('The icon prop replaces the snowflake with the given picture', async () => {
+		const vue = await loadVue();
+		const {root, button} = await mount(vue, vue.snowFallToggleButton, {icon: './flake.svg'});
+
+		const image = root.querySelector('img');
+
+		expect(image.getAttribute('src')).toBe('./flake.svg');
+		expect(image.getAttribute('alt')).toBe('');
+		expect(root.querySelector('svg')).toBe(null);
+		expect(button.getAttribute('aria-pressed')).toBe('false');
+	});
+
+	test('The slot replaces the flake with custom markup', async () => {
+		const vue = await loadVue();
+		const {root, button} = await mount(vue, vue.snowFallToggleButton, {}, (h) => [h('span', {class: 'custom-mark'}, 'Своя иконка')]);
+
+		expect(root.querySelector('.custom-mark').textContent).toBe('Своя иконка');
+		expect(root.querySelector('svg')).toBe(null);
+		expect(root.querySelector('img')).toBe(null);
+		expect(button.getAttribute('aria-pressed')).toBe('false');
+	});
+
+	test('The slot wins over the icon prop', async () => {
+		const vue = await loadVue();
+		const {root} = await mount(vue, vue.snowFallToggleButton, {icon: './flake.svg'}, (h) => [h('span', {class: 'custom-mark'})]);
+
+		expect(root.querySelector('.custom-mark')).not.toBe(null);
+		expect(root.querySelector('img')).toBe(null);
 	});
 
 	test('Manages the snow only: the leaves and the fluff states stay untouched', async () => {
@@ -321,6 +352,32 @@ describe('SnowFallTimedButton', () => {
 		expect(button.getAttribute('title')).toBe('Снегопад на минуту');
 		expect(getBadge(root).textContent).toBe('60');
 		expect(getBadge(root).parentElement.nextElementSibling.textContent).toBe('На минуту');
+	});
+
+	test('The icon prop replaces the flake, the badge stays on the picture', async () => {
+		const vue = await loadVue();
+		const {root, button} = await mount(vue, vue.snowFallTimedButton, {icon: './flake.svg'});
+
+		const image = root.querySelector('img');
+
+		expect(image.getAttribute('src')).toBe('./flake.svg');
+		expect(root.querySelector('svg')).toBe(null);
+		// Цифра длительности — в углу картинки
+		expect(image.nextElementSibling.textContent).toBe('10');
+		expect(button.getAttribute('title')).toBe('Снег на 10 секунд');
+	});
+
+	test('The slot replaces the flake, the badge stays on the custom markup', async () => {
+		const vue = await loadVue();
+		const {root} = await mount(vue, vue.snowFallTimedButton, {}, (h) => [h('span', {class: 'custom-mark'}, 'Иконка')]);
+
+		const custom = root.querySelector('.custom-mark');
+
+		expect(custom).not.toBe(null);
+		expect(root.querySelector('svg')).toBe(null);
+		expect(root.querySelector('img')).toBe(null);
+		// Цифра длительности — в углу своей разметки
+		expect(custom.parentElement.nextElementSibling.textContent).toBe('10');
 	});
 
 	test('The two buttons share one state: the continuous one interrupts the countdown and vice versa', async () => {

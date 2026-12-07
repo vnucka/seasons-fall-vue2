@@ -1,10 +1,5 @@
 <script setup>
-/**
- * Кнопка-снежинка снегопада «на время»: запускает снег на durationSeconds (по умолчанию 10) и горит, пока идёт отсчёт.
- * По истечении времени гаснет, а оставшиеся снежинки долетают; повторный клик прерывает отсчёт. Постоянный режим
- * при запуске выключается. В углу снежинки — цифра длительности.
- * Состояние общее с <SnowFall> и хуком useSnowFall() на всё приложение.
- */
+/** Кнопка-снежинка снегопада «на время»: запускает снег на N секунд (по умолчанию 10) и горит, пока идёт отсчёт. */
 import {computed} from 'vue';
 import SnowButton from './SnowButton.vue';
 import {useSnowFall} from './useFall.js';
@@ -12,6 +7,8 @@ import {useSnowFall} from './useFall.js';
 const props = defineProps({
 	/** Длительность снегопада, с. По умолчанию — длительность хука (10). */
 	durationSeconds: {type: Number, default: undefined},
+	/** Ссылка на картинку-иконку: заменяет снежинку. Приоритет ниже слота. */
+	icon:            {type: String, default: undefined},
 	/** Подпись под снежинкой; без неё кнопка — только снежинка с цифрой длительности в углу. */
 	label:           {type: String, default: undefined},
 	/** Подсказка и доступное имя кнопки. По умолчанию — «Снег на N секунд». */
@@ -25,14 +22,7 @@ const {isTimedRunning, timedDurationSeconds, toggleTimed} = useSnowFall();
 /** Длительность: своя, если задана, иначе текущая у хука. */
 const seconds = computed(() => (props.durationSeconds ?? timedDurationSeconds.value));
 
-/**
- * Склонить слово «секунда» после числа — для «на N секунд»: секунду (1, 21, 101, …), секунды (2–4, 22–24, …),
- * секунд (остальные; 11–14 всегда «секунд»).
- *
- * @param {number} count
- *
- * @returns {string}
- */
+/** Склонение слова «секунда» после числа. */
 const declineSeconds = (count) => {
 	const mod10  = (count % 10);
 	const mod100 = (count % 100);
@@ -56,10 +46,13 @@ const buttonTitle = computed(() => (props.title ?? `Снег на ${seconds.valu
 <template>
 	<SnowButton
 		:is-active="isTimedRunning"
+		:icon="icon"
 		:badge="seconds"
 		:label="label"
 		:title="buttonTitle"
 		:size="size"
 		@click="toggleTimed(seconds)"
-	/>
+	>
+		<slot />
+	</SnowButton>
 </template>

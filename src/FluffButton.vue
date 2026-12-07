@@ -1,17 +1,15 @@
 <script setup>
 /**
- * Кнопка-пушинка: кисточка тем же контуром, что падает на экране (первый спрайт слоя). Погасшая кнопка — полупрозрачная
- * пушинка цветом текста приложения, горящая — белая пушинка с мягкой подсветкой и тёмным семечком. В углу может стоять цифра
- * (длительность в секундах), под пушинкой — подпись. Служебная: состояние и действие ей дают FluffFallToggleButton
- * и FluffFallTimedButton.
- * Цвета задаются кастомными свойствами: --seasons-fall-fluff-color (горящая пушинка), --seasons-fall-fluff-seed-color
- * (семечко), --seasons-fall-fluff-badge-background.
+ * Кнопка-пушинка с цифрой в углу и подписью.
+ * Служебная: состояние и действие ей дают FluffFallToggleButton и FluffFallTimedButton.
  */
 import {getFluffShape} from 'seasons-fall';
 
 defineProps({
 	/** Горит ли кнопка: режим пуха идёт. */
 	isActive: {type: Boolean, default: false},
+	/** Ссылка на картинку-иконку: заменяет пушинку. Приоритет ниже слота. */
+	icon:     {type: String, default: undefined},
 	/** Цифра в углу пушинки — например, длительность в секундах; без неё угла нет. */
 	badge:    {type: [Number, String], default: undefined},
 	/** Подпись под пушинкой; без неё кнопка — только пушинка. */
@@ -41,7 +39,21 @@ const fluff = getFluffShape('tuft', 1);
 			:class="$style.icon"
 			:style="{width: (size + 'px'), height: (size + 'px')}"
 		>
+			<!-- Своя иконка слотом — приоритетнее всего -->
+			<span
+				v-if="$slots.default"
+				:class="$style.custom"
+			><slot /></span>
+			<!-- Своя картинка по ссылке -->
+			<img
+				v-else-if="undefined !== icon"
+				:class="$style.image"
+				:src="icon"
+				alt=""
+			>
+			<!-- Пушинка по умолчанию -->
 			<svg
+				v-else
 				:class="$style.fluff"
 				viewBox="-0.55 -0.55 1.1 1.1"
 				aria-hidden="true"
@@ -114,7 +126,7 @@ const fluff = getFluffShape('tuft', 1);
 	transition: filter 0.2s ease-out;
 }
 
-/* Погасшая кнопка — пушинка цветом текста приложения, полупрозрачная: волоски просвечивают, как у настоящего пуха */
+/* Погасшая кнопка — полупрозрачная пушинка цветом текста приложения */
 .hairs,
 .core,
 .seed {
@@ -134,6 +146,36 @@ const fluff = getFluffShape('tuft', 1);
 	fill-opacity: 0.9;
 }
 
+/* Своя картинка: та же логика яркости, что у пушинки */
+.image {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	opacity: 0.45;
+	transition: opacity 0.2s ease-out;
+}
+
+.button:not(.isActive):hover .image {
+	opacity: 0.7;
+}
+
+/* Слот с любой разметкой: гасим и поджигаем прозрачностью */
+.custom {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 100%;
+	line-height: 0;
+	opacity: 0.45;
+	transition: opacity 0.2s ease-out;
+}
+
+.button:not(.isActive):hover .custom {
+	opacity: 0.7;
+}
+
 /* Погасшая кнопка под курсором — пушинка уплотняется */
 .button:not(.isActive):hover .hairs {
 	fill-opacity: 0.65;
@@ -143,9 +185,18 @@ const fluff = getFluffShape('tuft', 1);
 	fill-opacity: 0.4;
 }
 
-/* Горящая кнопка — белая пушинка с мягкой подсветкой; тёмная тень под ней оставляет пух видимым на светлой шапке */
+/* Горящая кнопка — белая пушинка с подсветкой */
 .isActive .fluff {
 	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)) drop-shadow(0 0 6px rgba(255, 255, 255, 0.6));
+}
+
+.isActive .image {
+	opacity: 1;
+	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)) drop-shadow(0 0 6px rgba(255, 255, 255, 0.6));
+}
+
+.isActive .custom {
+	opacity: 1;
 }
 
 .isActive .hairs,
@@ -194,6 +245,8 @@ const fluff = getFluffShape('tuft', 1);
 
 @media (prefers-reduced-motion: reduce) {
 	.fluff,
+	.image,
+	.custom,
 	.hairs,
 	.core,
 	.seed {
