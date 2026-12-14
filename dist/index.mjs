@@ -1,4 +1,4 @@
-/*! seasons-fall-vue2 v1.4.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall-vue2 */
+/*! seasons-fall-vue2 v1.5.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall-vue2 */
 
 // src/FluffFall.vue
 import { fluffFallKind as fluffFallKind2 } from "seasons-fall";
